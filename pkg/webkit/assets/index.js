@@ -19,8 +19,20 @@ export {
 } from './cards.js';
 
 export {
+  FOCUS_TOKENS,
+  FOCUS_CLASSES,
+  FOCUS_EDGE_CLASSES,
+  FOCUS_HOVER_CLASS,
   computeSelectionFocusChain,
+  classifyNodeFocus,
+  classifyEdgeFocus,
+  getCytoscapeFocusStyles,
+  bindCytoscapeFocusInteractions,
   applyDOMSelectionFocus,
+  applyCytoscapeSelectionFocus,
+  applySVGSelectionFocus,
+  renderFocusLegendHtml,
+  createFocusManager,
 } from './focus.js';
 
 export {

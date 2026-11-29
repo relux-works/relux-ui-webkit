@@ -93,7 +93,14 @@ export function openReaderModal(opts = {}) {
   if (closeBtn) closeBtn.onclick = () => closeReaderModal(backdropId);
   if (typeof onJump === 'function') {
     bd.querySelectorAll('[data-jump]').forEach((el) => {
+      if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '0');
       el.addEventListener('click', () => onJump(el.getAttribute('data-jump')));
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onJump(el.getAttribute('data-jump'));
+        }
+      });
     });
   }
   return bd;

@@ -11,11 +11,21 @@ import {
   renderRepoChip,
   renderStatusBadge,
   renderProjectionCard,
+  FOCUS_TOKENS,
   computeSelectionFocusChain,
+  classifyNodeFocus,
+  classifyEdgeFocus,
+  getCytoscapeFocusStyles,
+  bindCytoscapeFocusInteractions,
   applyDOMSelectionFocus,
+  applyCytoscapeSelectionFocus,
+  applySVGSelectionFocus,
+  renderFocusLegendHtml,
+  createFocusManager,
   clampPanelWidth,
   initPanelSplitters,
 } from './assets/index.js';
+import { readFileSync } from 'node:fs';
 
 test('markdown: XSS escaping and protocol allowlist', () => {
   assert.equal(esc(`<img src=x onerror="alert('xss')">`), '&lt;img src=x onerror=&quot;alert(&#39;xss&#39;)&quot;&gt;');
@@ -214,4 +224,141 @@ test('markdown: inline code inside a URL does not leak into href', () => {
   assert.ok(!html.includes('href="https://x.com/a'), html);
   assert.ok(html.includes('<code class="md-code md-inline">b</code>'), html);
   assert.ok(formatInlineMd('[a](https://x.com/abc) `b`').includes('href="https://x.com/abc"'), 'positive control');
+});
+
+test('focus: unified FOCUS_TOKENS, Cytoscape styles, CSS parity, SVG & createFocusManager', () => {
+  // 1. Cytoscape focus styles MUST use exact same Amber/Cyan/Emerald palette as CSS tokens.
+  const cyStyles = getCytoscapeFocusStyles();
+  const bySel = Object.fromEntries(cyStyles.map((r) => [r.selector, r.style]));
+  assert.equal(bySel['node.hl-focus']['border-color'], FOCUS_TOKENS.focus.border);
+  assert.equal(bySel['node.hl-focus']['underlay-color'], FOCUS_TOKENS.focus.color);
+  assert.equal(bySel['node:selected']['border-color'], FOCUS_TOKENS.focus.border);
+  assert.equal(bySel['node.hl-up']['border-color'], FOCUS_TOKENS.up.border);
+  assert.equal(bySel['node.hl-down']['border-color'], FOCUS_TOKENS.down.border);
+  assert.equal(bySel['edge.hl-edge-up']['line-color'], FOCUS_TOKENS.up.color);
+  assert.equal(bySel['edge.hl-edge-down']['line-color'], FOCUS_TOKENS.down.color);
+  assert.equal(bySel['node.dimmed'].opacity, FOCUS_TOKENS.dim.nodeOpacity);
+
+  // 2. Verify webkit.css tokens match FOCUS_TOKENS 1-to-1 (no drift between CSS and Graph JS).
+  const css = readFileSync(new URL('./assets/webkit.css', import.meta.url), 'utf8');
+  assert.ok(css.includes(`--wk-focus-color: ${FOCUS_TOKENS.focus.color};`));
+  assert.ok(css.includes(`--wk-up-color: ${FOCUS_TOKENS.up.color};`));
+  assert.ok(css.includes(`--wk-down-color: ${FOCUS_TOKENS.down.color};`));
+  assert.ok(css.includes('.projection-table tbody tr.hl-focus'));
+  assert.ok(css.includes('svg g.wk-svg-node.hl-focus .wk-node-box'));
+
+  // 3. Verify legend HTML matches unified palette.
+  const legend = renderFocusLegendHtml();
+  assert.ok(legend.includes(FOCUS_TOKENS.focus.color) && legend.includes('Focus'));
+  assert.ok(legend.includes(FOCUS_TOKENS.up.color) && legend.includes('Upstream'));
+  assert.ok(legend.includes(FOCUS_TOKENS.down.color) && legend.includes('Downstream'));
+
+  // 4. Unified createFocusManager coordinates DOM cards, Table rows, SVG graph, and Cytoscape identically.
+  const makeMockEl = (attr, val) => {
+    const classes = new Set();
+    const attrs = { [`data-${attr}`]: val };
+    return {
+      dataset: { [attr]: val },
+      classList: {
+        add: (...c) => c.forEach((x) => classes.add(x)),
+        remove: (...c) => c.forEach((x) => classes.delete(x)),
+        has: (x) => classes.has(x),
+      },
+      setAttribute: (k, v) => { attrs[k] = v; },
+      removeAttribute: (k) => { delete attrs[k]; },
+      getAttribute: (k) => attrs[k],
+      attrs,
+    };
+  };
+  const makeMockCyEle = (id, extra = {}) => {
+    const classes = new Set();
+    let selected = false;
+    return {
+      id: () => id,
+      length: 1,
+      addClass: (s) => s.split(/\s+/).filter(Boolean).forEach((c) => classes.add(c)),
+      removeClass: (s) => s.split(/\s+/).filter(Boolean).forEach((c) => classes.delete(c)),
+      hasClass: (c) => classes.has(c),
+      select: () => { selected = true; },
+      unselect: () => { selected = false; },
+      isSelected: () => selected,
+      ...extra,
+    };
+  };
+
+  const edges = [
+    { id: 'e1', source: 'ax1', target: 'sp1', kind: 'supports' },
+    { id: 'e2', source: 'st1', target: 'sp1', kind: 'pins' },
+  ];
+  const cardEls = ['ax1', 'sp1', 'st1', 'other'].map((id) => makeMockEl('nid', id));
+  const rowEls = ['ax1', 'sp1', 'st1', 'other'].map((id) => makeMockEl('nid', id));
+  const svgNodes = ['ax1', 'sp1', 'st1', 'other'].map((id) => makeMockEl('nid', id));
+  const svgEdges = ['e1', 'e2'].map((id) => makeMockEl('eid', id));
+  const svg = {
+    querySelectorAll: (sel) => (sel === '[data-eid]' ? svgEdges : svgNodes),
+  };
+
+  const cyNodes = ['ax1', 'sp1', 'st1', 'other'].map((id) => makeMockCyEle(id));
+  const cyEdges = [
+    makeMockCyEle('e1', { source: () => ({ id: () => 'ax1' }), target: () => ({ id: () => 'sp1' }), data: () => 'supports' }),
+    makeMockCyEle('e2', { source: () => ({ id: () => 'st1' }), target: () => ({ id: () => 'sp1' }), data: () => 'pins' }),
+  ];
+  const cyHandlers = {};
+  const cy = {
+    batch: (fn) => fn(),
+    elements: () => ({
+      removeClass: (s) => [...cyNodes, ...cyEdges].forEach((e) => e.removeClass(s)),
+      unselect: () => cyNodes.forEach((n) => n.unselect()),
+    }),
+    getElementById: (id) => cyNodes.find((n) => n.id() === id) || { length: 0 },
+    nodes: () => cyNodes,
+    edges: () => cyEdges,
+    on: (ev, _sel, fn) => { cyHandlers[ev] = fn; },
+  };
+  bindCytoscapeFocusInteractions(cy);
+  bindCytoscapeFocusInteractions(cy); // idempotent
+  cyHandlers.mouseover({ target: cyNodes[0] });
+  assert.ok(cyNodes[0].hasClass('hl-hover'));
+  cyHandlers.mouseout({ target: cyNodes[0] });
+  assert.ok(!cyNodes[0].hasClass('hl-hover'));
+
+  const statsEl = { dataset: { baseStats: '4 nodes · 2 edges' }, textContent: '4 nodes · 2 edges' };
+  const fm = createFocusManager({
+    getContainers: () => [{ querySelectorAll: () => cardEls }, { querySelectorAll: () => rowEls }],
+    getCy: () => cy,
+    getSvg: () => svg,
+    getEdges: () => edges,
+    getStatsEl: () => statsEl,
+  });
+
+  const chain = fm.apply({ selectedId: 'sp1', syncSelection: true });
+  assert.equal(classifyNodeFocus('sp1', 'sp1', chain), 'focus');
+  assert.equal(classifyNodeFocus('ax1', 'sp1', chain), 'up');
+  assert.equal(classifyNodeFocus('st1', 'sp1', chain), 'down');
+  assert.equal(classifyEdgeFocus('e1', 'sp1', chain), 'up');
+  assert.equal(classifyEdgeFocus('e2', 'sp1', chain), 'down');
+
+  // Identical focus classification across Cards, Table rows, SVG nodes, and Cytoscape nodes!
+  for (const list of [cardEls, rowEls, svgNodes]) {
+    assert.ok(list[0].classList.has('hl-up'));
+    assert.ok(list[1].classList.has('hl-focus') && list[1].attrs['aria-selected'] === 'true');
+    assert.ok(list[2].classList.has('hl-down'));
+    assert.ok(list[3].classList.has('dimmed'));
+  }
+  assert.ok(svgEdges[0].classList.has('hl-edge-up'));
+  assert.ok(svgEdges[1].classList.has('hl-edge-down'));
+  assert.ok(cyNodes[0].hasClass('hl-up'));
+  assert.ok(cyNodes[1].hasClass('hl-focus') && cyNodes[1].isSelected());
+  assert.ok(cyNodes[2].hasClass('hl-down'));
+  assert.ok(cyNodes[3].hasClass('dimmed'));
+  assert.ok(cyEdges[0].hasClass('hl-edge-up'));
+  assert.ok(cyEdges[1].hasClass('hl-edge-down'));
+  assert.equal(statsEl.textContent, '4 nodes · 2 edges · focus ↑1 ↓1 (Esc)');
+
+  // Clearing resets all views and restores base stats.
+  fm.clear({ syncSelection: true });
+  assert.equal(statsEl.textContent, '4 nodes · 2 edges');
+  assert.ok(!cardEls[1].classList.has('hl-focus'));
+  assert.ok(!cyNodes[1].hasClass('hl-focus'));
+  assert.ok(!svgNodes[1].classList.has('hl-focus'));
 });

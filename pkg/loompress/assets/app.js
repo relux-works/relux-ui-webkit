@@ -3,7 +3,8 @@ import {
   renderMarkdown,
   highlightJSON,
   renderRepoChip,
-  computeSelectionFocusChain,
+  FOCUS_TOKENS,
+  applySVGSelectionFocus,
   openReaderModal,
   isReaderModalOpen,
 } from './webkit/index.js';
@@ -97,37 +98,30 @@ function truncate(str, max) {
     });
   }
 
-  function focusChain(nodeId) {
-    if (!nodeId || !state.graph) return null;
-    const { upNodes, downNodes } = computeSelectionFocusChain(state.graph.edges || [], nodeId, false);
-    const set = new Set([nodeId, ...upNodes, ...downNodes]);
-    return { set, upNodes, downNodes };
-  }
-
   function renderGraph() {
     const svg = $('spec-svg');
     svg.innerHTML = '';
     if (!state.graph) return;
 
     const defs = el('defs');
-    const marker = el('marker', {
-      id: 'arrow', viewBox: '0 0 10 10', refX: 8, refY: 5,
-      markerWidth: 6, markerHeight: 6, orient: 'auto-start-reverse',
-    });
-    marker.appendChild(el('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: '#64748b' }));
-    const markerActive = el('marker', {
-      id: 'arrow-active', viewBox: '0 0 10 10', refX: 8, refY: 5,
-      markerWidth: 6.5, markerHeight: 6.5, orient: 'auto-start-reverse',
-    });
-    markerActive.appendChild(el('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: '#38bdf8' }));
-    defs.appendChild(marker);
-    defs.appendChild(markerActive);
+    const makeArrow = (id, fill, sz = 6) => {
+      const m = el('marker', {
+        id, viewBox: '0 0 10 10', refX: 8, refY: 5,
+        markerWidth: sz, markerHeight: sz, orient: 'auto-start-reverse',
+      });
+      m.appendChild(el('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill }));
+      return m;
+    };
+    defs.appendChild(makeArrow('arrow', '#64748b', 6));
+    defs.appendChild(makeArrow('arrow-up', FOCUS_TOKENS.up.color, 6.5));
+    defs.appendChild(makeArrow('arrow-down', FOCUS_TOKENS.down.color, 6.5));
     svg.appendChild(defs);
 
     const visible = filteredNodes();
     const visibleIds = new Set(visible.map((n) => n.id));
-    const fc = focusChain(state.selectedId);
-    const lin = fc ? fc.set : null;
+    const visibleEdges = (state.graph.edges || []).filter(
+      (e) => visibleIds.has(e.source) && visibleIds.has(e.target)
+    );
 
     const viewport = el('g', {
       id: 'graph-viewport',
@@ -135,8 +129,7 @@ function truncate(str, max) {
     });
 
     const edgeLayer = el('g');
-    for (const e of state.graph.edges || []) {
-      if (!visibleIds.has(e.source) || !visibleIds.has(e.target)) continue;
+    for (const e of visibleEdges) {
       const s = state.positions.get(e.source);
       const t = state.positions.get(e.target);
       if (!s || !t) continue;
@@ -148,15 +141,15 @@ function truncate(str, max) {
       const dx = Math.max(46, Math.abs(x2 - x1) * 0.45);
       const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
 
-      const highlighted = !lin || (lin.has(e.source) && lin.has(e.target));
-      const isDirect = state.selectedId && (e.source === state.selectedId || e.target === state.selectedId);
       edgeLayer.appendChild(el('path', {
+        class: 'wk-svg-edge',
+        'data-eid': e.id,
         d,
         fill: 'none',
-        stroke: isDirect ? '#38bdf8' : highlighted ? '#64748b' : '#334155',
-        'stroke-width': isDirect ? 2.2 : 1.35,
-        'stroke-opacity': highlighted ? (isDirect ? 0.95 : 0.6) : 0.16,
-        'marker-end': isDirect ? 'url(#arrow-active)' : 'url(#arrow)',
+        stroke: '#64748b',
+        'stroke-width': 1.35,
+        'stroke-opacity': 0.65,
+        'marker-end': 'url(#arrow)',
       }));
     }
     viewport.appendChild(edgeLayer);
@@ -166,19 +159,22 @@ function truncate(str, max) {
       const p = state.positions.get(n.id);
       if (!p) continue;
       const st = TYPE_STYLE[n.type] || TYPE_STYLE.spec;
-      const isSel = n.id === state.selectedId;
-      const isUp = !!(fc && fc.upNodes.has(n.id));
-      const isDown = !!(fc && fc.downNodes.has(n.id));
-      const dim = lin && !lin.has(n.id);
 
       const g = el('g', {
+        class: 'wk-svg-node',
+        'data-nid': n.id,
+        tabindex: 0,
         transform: `translate(${p.x}, ${p.y})`,
-        opacity: dim ? 0.24 : 1,
-        style: 'cursor:pointer',
       });
       g.addEventListener('click', (ev) => {
         ev.stopPropagation();
         selectNode(n.id);
+      });
+      g.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          selectNode(n.id);
+        }
       });
       g.addEventListener('dblclick', (ev) => {
         ev.stopPropagation();
@@ -187,10 +183,11 @@ function truncate(str, max) {
       });
 
       g.appendChild(el('rect', {
+        class: 'wk-node-box',
         width: p.w, height: p.h, rx: 12,
         fill: st.fill,
-        stroke: isSel ? '#fbbf24' : (isUp ? '#38bdf8' : (isDown ? '#34d399' : st.stroke)),
-        'stroke-width': isSel ? 2.6 : (isUp || isDown ? 2.0 : 1.3),
+        stroke: st.stroke,
+        'stroke-width': 1.4,
       }));
       g.appendChild(el('rect', {
         x: 10, y: 10, width: 46, height: 17, rx: 5,
@@ -219,6 +216,18 @@ function truncate(str, max) {
     }
     viewport.appendChild(nodeLayer);
     svg.appendChild(viewport);
+    const chain = applySVGSelectionFocus({
+      svg,
+      edges: visibleEdges,
+      selectedId: state.selectedId,
+      visibleNodeIds: visibleIds,
+    });
+    svg.querySelectorAll('.wk-svg-edge').forEach((edgeEl) => {
+      const eid = edgeEl.getAttribute('data-eid');
+      if (chain.upEdges.has(eid)) edgeEl.setAttribute('marker-end', 'url(#arrow-up)');
+      else if (chain.downEdges.has(eid)) edgeEl.setAttribute('marker-end', 'url(#arrow-down)');
+      else edgeEl.setAttribute('marker-end', 'url(#arrow)');
+    });
   }
 
   function selectNode(id) {

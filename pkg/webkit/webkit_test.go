@@ -49,7 +49,7 @@ func TestHandlerServesAssetsWithNoCache(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui/webkit/index.js", nil))
 	body := rec.Body.String()
-	for _, sym := range []string{"renderMarkdown", "highlightJSON", "renderRepoChip", "computeSelectionFocusChain", "applyDOMSelectionFocus", "openReaderModal", "initPanelSplitters"} {
+	for _, sym := range []string{"renderMarkdown", "highlightJSON", "renderRepoChip", "FOCUS_TOKENS", "computeSelectionFocusChain", "getCytoscapeFocusStyles", "applyDOMSelectionFocus", "applyCytoscapeSelectionFocus", "applySVGSelectionFocus", "createFocusManager", "openReaderModal", "initPanelSplitters"} {
 		if !strings.Contains(body, sym) {
 			t.Errorf("index.js missing export %q", sym)
 		}
@@ -57,7 +57,7 @@ func TestHandlerServesAssetsWithNoCache(t *testing.T) {
 	cssRec := httptest.NewRecorder()
 	h.ServeHTTP(cssRec, httptest.NewRequest(http.MethodGet, "/ui/webkit/webkit.css", nil))
 	css := cssRec.Body.String()
-	for _, cls := range []string{".md-body", ".md-modal", ".repo-chip", ".board-card", ".main-tree-card", ".hl-focus", ".hl-up", ".hl-down", ".dimmed", ".panel-splitter", ".modal-backdrop", ".modal-card"} {
+	for _, cls := range []string{"--wk-focus-color", "--wk-up-color", "--wk-down-color", ".md-body", ".md-modal", ".repo-chip", ".board-card", ".main-tree-card", ".projection-table tbody tr.hl-focus", "svg g.wk-svg-node.hl-focus", ".hl-focus", ".hl-up", ".hl-down", ".dimmed", ".panel-splitter", ".modal-backdrop", ".modal-card"} {
 		if !strings.Contains(css, cls) {
 			t.Errorf("webkit.css missing selector %q", cls)
 		}
