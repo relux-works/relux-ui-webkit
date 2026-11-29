@@ -1,15 +1,19 @@
-# LoomPress (`relux-works/loompress`)
+# `relux-ui-webkit` (`github.com/relux-works/relux-ui-webkit`)
 
-Reusable **Live Specification Graph, Unified Compiled Specification & Config-as-Code Landing Toolkit** for the `relux-works` ecosystem (`axiloom-landing`, `archon-landing`, `seallink-landing`).
+Shared zero-build ES-module & embedded Go (`embed.FS`) UI toolkit powering the **Axiloom Web UI** (`axiloom-backend`) and all **Relux product landing pages** (`axiloom-landing`, `archon-landing`, `seallink-landing`).
 
-## Architecture
+## Packages
 
-1. **`pkg/loompress` (Core Hook Receiver & Sync Engine):**
-   - Out-of-process `swarma-plugin/v1` / `axiloom-hook-sdk` HTTP bridge (`GET /manifest`, `GET /healthz`, HMAC-SHA256 verified `POST /emit`) and CLI one-shot syncer (`--once`).
-   - Queries Axiloom's `graph.snapshot` and `projects.export_config` APIs and generates:
-     - `site/data/spec-graph.json` (topological epistemic DAG across `axiom`, `spec`, `profile`, `registry`, `conformance`, `adr`, `rfc`)
-     - `site/data/compiled-spec.md` (unified full-text specification document with TOC and topological ordering)
-     - `site/data/config-example.json` (deeply sanitized Config-as-Code bundle stripping secrets, tokens, and internal URLs)
-   - Syncs the shared `site/app.js` (with full GitHub-Flavored Markdown HTML rendering: tables, fenced code blocks, lists, headings, rule badges) and `site/styles.css` from embedded toolkit assets (`--sync-assets=true`).
-2. **Thin Product Landings (`axiloom-landing`, `archon-landing`, `seallink-landing`):**
-   - Import `github.com/relux-works/loompress/pkg/loompress` in a 12-line `tools/spec-sync/main.go` and customize only their product `site/index.html`.
+1. **`pkg/webkit` — Shared WebKit ES Modules & CSS (`embed.FS`)**
+   - `webkit.AssetsFS() fs.FS` & `webkit.Handler(prefix string) http.Handler` (`Cache-Control: no-cache, must-revalidate`) & `webkit.SyncAssets(destDir string) error`.
+   - Modular zero-build ES modules:
+     - `markdown.js`: XSS-safe `esc`, `escapeHtml`, `formatInlineMd`, `renderMarkdown`, `highlightJSON`.
+     - `cards.js`: `normalizeRepoSlug`, `parseRepoMeta`, `renderRepoChip`, `renderStatusBadge`, `renderDimDot`, `renderProjectionCard` / `projectionCard`.
+     - `focus.js`: `computeSelectionFocusChain`, `applyDOMSelectionFocus`.
+     - `inspector.js`: `openReaderModal`, `closeReaderModal`, `isReaderModalOpen`, `clampPanelWidth`, `initPanelSplitters`.
+     - `index.js`: Re-exports all public WebKit primitives.
+     - `webkit.css`: Shared rules for `.md-body`, `.md-modal`, `.repo-chip`, `.board-card`, `.main-tree-card`, `.hl-focus`, `.hl-up`, `.hl-down`, `.dimmed`, `.panel-splitter`, `.modal-backdrop`, `.modal-card`.
+
+2. **`pkg/loompress` — Backwards-Compatible Spec-Sync Bridge & Landing Runtime**
+   - HMAC-signed Axiloom hook bridge (`Syncer`, `BuildSpecGraph`, `BuildConfigExample`, `SanitizePublicConfig`, `RunMain`).
+   - `SyncAssets(siteDir)` syncs both `siteDir/webkit/*` (via `pkg/webkit`) and the landing runtime (`app.js`, `styles.css`).

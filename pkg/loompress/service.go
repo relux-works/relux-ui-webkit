@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/relux-works/relux-ui-webkit/pkg/webkit"
 )
 
 //go:embed assets/app.js
@@ -24,10 +26,14 @@ var EmbeddedAppJS string
 //go:embed assets/styles.css
 var EmbeddedStylesCSS string
 
-// SyncAssets writes the shared LoomPress frontend runtime (app.js and styles.css) into siteDir.
+// SyncAssets writes the shared relux-ui-webkit ES modules/CSS into siteDir/webkit/
+// and the LoomPress landing runtime (app.js and styles.css) into siteDir.
 func SyncAssets(siteDir string) error {
 	if siteDir == "" {
 		return nil
+	}
+	if err := webkit.SyncAssets(filepath.Join(siteDir, "webkit")); err != nil {
+		return err
 	}
 	if err := writeTextAtomic(filepath.Join(siteDir, "app.js"), EmbeddedAppJS); err != nil {
 		return err

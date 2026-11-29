@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -208,5 +209,41 @@ func TestNormalizeRepoAndDedupBuckets(t *testing.T) {
 	sg := BuildSpecGraph(snap, time.Unix(0, 0).UTC(), nil)
 	if len(sg.Stats.Repos) != 1 || sg.Stats.Repos["axiloom-landing"] != 3 {
 		t.Fatalf("expected single deduped repo bucket axiloom-landing=3, got %+v", sg.Stats.Repos)
+	}
+}
+
+func TestSyncAssetsBundlesWebKit(t *testing.T) {
+	siteDir := t.TempDir()
+	if err := SyncAssets(siteDir); err != nil {
+		t.Fatalf("SyncAssets failed: %v", err)
+	}
+	wantFiles := []string{
+		"app.js",
+		"styles.css",
+		filepath.Join("webkit", "index.js"),
+		filepath.Join("webkit", "markdown.js"),
+		filepath.Join("webkit", "cards.js"),
+		filepath.Join("webkit", "focus.js"),
+		filepath.Join("webkit", "inspector.js"),
+		filepath.Join("webkit", "webkit.css"),
+	}
+	for _, rel := range wantFiles {
+		raw, err := os.ReadFile(filepath.Join(siteDir, rel))
+		if err != nil {
+			t.Fatalf("expected synced asset %s: %v", rel, err)
+		}
+		if len(raw) == 0 {
+			t.Fatalf("synced asset %s is empty", rel)
+		}
+	}
+	appRaw, _ := os.ReadFile(filepath.Join(siteDir, "app.js"))
+	appText := string(appRaw)
+	if !strings.Contains(appText, "from './webkit/index.js'") {
+		t.Fatalf("expected app.js to import from ./webkit/index.js")
+	}
+	for _, dup := range []string{"function renderMarkdown", "function escapeHtml", "function highlightJSON", "const renderRepoChip ="} {
+		if strings.Contains(appText, dup) {
+			t.Errorf("app.js still contains duplicated implementation %q", dup)
+		}
 	}
 }

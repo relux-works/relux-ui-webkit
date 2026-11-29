@@ -1,185 +1,50 @@
-(() => {
-  const DATA_URL = './data/spec-graph.json';
-  const SVG_NS = 'http://www.w3.org/2000/svg';
+import {
+  escapeHtml,
+  renderMarkdown,
+  highlightJSON,
+  renderRepoChip,
+  computeSelectionFocusChain,
+  openReaderModal,
+  isReaderModalOpen,
+} from './webkit/index.js';
 
-  const TYPE_STYLE = {
-    axiom:       { fill: '#221a0b', stroke: '#f59e0b', badge: 'badge-amber',   label: 'AXIOM' },
-    spec:        { fill: '#17122b', stroke: '#8b5cf6', badge: 'badge-violet',  label: 'SPEC' },
-    profile:     { fill: '#0b221b', stroke: '#34d399', badge: 'badge-emerald', label: 'PROF' },
-    registry:    { fill: '#0b1e2c', stroke: '#38bdf8', badge: 'badge-cyan',    label: 'REG' },
-    conformance: { fill: '#261119', stroke: '#fb7185', badge: 'badge-rose',    label: 'CONF' },
-    adr:         { fill: '#0b1e2c', stroke: '#38bdf8', badge: 'badge-cyan',    label: 'ADR' },
-    rfc:         { fill: '#0b1e2c', stroke: '#38bdf8', badge: 'badge-cyan',    label: 'RFC' },
-  };
+const DATA_URL = './data/spec-graph.json';
+const SVG_NS = 'http://www.w3.org/2000/svg';
 
-  const state = {
-    graph: null,
-    filter: 'all',
-    query: '',
-    selectedId: null,
-    positions: new Map(),
-    view: { x: 0, y: 0, scale: 1 },
-    dragging: false,
-    dragStart: { x: 0, y: 0, vx: 0, vy: 0 },
-  };
+const TYPE_STYLE = {
+  axiom:       { fill: '#221a0b', stroke: '#f59e0b', badge: 'badge-amber',   label: 'AXIOM' },
+  spec:        { fill: '#17122b', stroke: '#8b5cf6', badge: 'badge-violet',  label: 'SPEC' },
+  profile:     { fill: '#0b221b', stroke: '#34d399', badge: 'badge-emerald', label: 'PROF' },
+  registry:    { fill: '#0b1e2c', stroke: '#38bdf8', badge: 'badge-cyan',    label: 'REG' },
+  conformance: { fill: '#261119', stroke: '#fb7185', badge: 'badge-rose',    label: 'CONF' },
+  adr:         { fill: '#0b1e2c', stroke: '#38bdf8', badge: 'badge-cyan',    label: 'ADR' },
+  rfc:         { fill: '#0b1e2c', stroke: '#38bdf8', badge: 'badge-cyan',    label: 'RFC' },
+};
 
-  const $ = (id) => document.getElementById(id);
+const state = {
+  graph: null,
+  filter: 'all',
+  query: '',
+  selectedId: null,
+  positions: new Map(),
+  view: { x: 0, y: 0, scale: 1 },
+  dragging: false,
+  dragStart: { x: 0, y: 0, vx: 0, vy: 0 },
+};
 
-  function el(tag, attrs = {}, text = null) {
-    const node = document.createElementNS(SVG_NS, tag);
-    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
-    if (text !== null) node.textContent = text;
-    return node;
-  }
+const $ = (id) => document.getElementById(id);
 
-  function truncate(str, max) {
-    if (!str) return '';
-    return str.length > max ? str.slice(0, max - 1) + '…' : str;
-  }
+function el(tag, attrs = {}, text = null) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+  if (text !== null) node.textContent = text;
+  return node;
+}
 
-  function escapeHtml(str) {
-    return String(str ?? '')
-      .replace(/&/g, '&amp;').replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  }
-
-  function formatInlineMd(text) {
-    const codeSlots = [];
-    let s = String(text ?? '').replace(/`([^`\n]+)`/g, (_, code) => {
-      const idx = codeSlots.length;
-      codeSlots.push(`<code class="md-code">${escapeHtml(code)}</code>`);
-      return `\x00CODE${idx}\x00`;
-    });
-    s = escapeHtml(s);
-    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+|#[a-zA-Z0-9_-]+)\)/g, (_, label, url) => {
-      const ext = url.startsWith('http') ? ' target="_blank" rel="noopener noreferrer"' : '';
-      return `<a class="md-link" href="${url}"${ext}>${label}</a>`;
-    });
-    s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-    s = s.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:!?]|$)/g, '$1<em>$2</em>');
-    s = s.replace(/\b(MUST NOT|SHALL NOT|SHOULD NOT|MUST|REQUIRED|SHALL|SHOULD|RECOMMENDED|MAY|OPTIONAL)\b/g,
-      '<span class="md-rfc">$1</span>');
-    s = s.replace(/\x00CODE(\d+)\x00/g, (_, idx) => codeSlots[Number(idx)] || '');
-    return s;
-  }
-
-  function renderMarkdown(md) {
-    if (!md) return '<p class="ins-meta">No specification content recorded.</p>';
-    const lines = String(md).replace(/\r\n/g, '\n').split('\n');
-    const out = [];
-    let i = 0;
-
-    while (i < lines.length) {
-      const line = lines[i];
-
-      // Fenced code block
-      const fenceMatch = line.match(/^```([a-zA-Z0-9_-]*)\s*$/);
-      if (fenceMatch) {
-        const lang = fenceMatch[1] || '';
-        i++;
-        const codeLines = [];
-        while (i < lines.length && !/^```\s*$/.test(lines[i])) {
-          codeLines.push(lines[i]);
-          i++;
-        }
-        if (i < lines.length) i++;
-        const rawCode = codeLines.join('\n');
-        let renderedCode = escapeHtml(rawCode);
-        if (lang.toLowerCase() === 'json') {
-          try {
-            renderedCode = highlightJSON(JSON.parse(rawCode));
-          } catch (_) {}
-        }
-        const langBadge = lang ? `<div class="md-code-header mono">${escapeHtml(lang)}</div>` : '';
-        out.push(`<div class="md-code-block">${langBadge}<pre class="md-pre"><code>${renderedCode}</code></pre></div>`);
-        continue;
-      }
-
-      // Blank line
-      if (!line.trim()) {
-        i++;
-        continue;
-      }
-
-      // Horizontal rule
-      if (/^(?:---|\*\*\*|___)\s*$/.test(line.trim())) {
-        out.push('<hr class="md-hr" />');
-        i++;
-        continue;
-      }
-
-      // Heading
-      const hMatch = line.match(/^(#{1,6})\s+(.+)$/);
-      if (hMatch) {
-        const lvl = Math.min(6, hMatch[1].length);
-        out.push(`<h${lvl} class="md-h md-h${lvl}">${formatInlineMd(hMatch[2].trim())}</h${lvl}>`);
-        i++;
-        continue;
-      }
-
-      // Markdown table
-      if (line.includes('|') && i + 1 < lines.length && /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(lines[i + 1])) {
-        const parseRow = (r) => r.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
-        const headers = parseRow(line);
-        i += 2;
-        const rows = [];
-        while (i < lines.length && lines[i].includes('|') && lines[i].trim() !== '') {
-          rows.push(parseRow(lines[i]));
-          i++;
-        }
-        const thead = `<thead><tr>${headers.map((h) => `<th>${formatInlineMd(h)}</th>`).join('')}</tr></thead>`;
-        const tbody = `<tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${formatInlineMd(c)}</td>`).join('')}</tr>`).join('')}</tbody>`;
-        out.push(`<div class="md-table-wrap"><table class="md-table">${thead}${tbody}</table></div>`);
-        continue;
-      }
-
-      // Blockquote
-      if (/^\s*>\s?/.test(line)) {
-        const qLines = [];
-        while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
-          qLines.push(lines[i].replace(/^\s*>\s?/, ''));
-          i++;
-        }
-        out.push(`<blockquote class="md-quote">${qLines.map(formatInlineMd).join('<br />')}</blockquote>`);
-        continue;
-      }
-
-      // Unordered or ordered list
-      if (/^\s*(?:[-*+]|\d+\.)\s+/.test(line)) {
-        const isOrdered = /^\s*\d+\.\s+/.test(line);
-        const tag = isOrdered ? 'ol' : 'ul';
-        const items = [];
-        while (i < lines.length && /^\s*(?:[-*+]|\d+\.)\s+/.test(lines[i])) {
-          const itemText = lines[i].replace(/^\s*(?:[-*+]|\d+\.)\s+/, '');
-          items.push(`<li>${formatInlineMd(itemText)}</li>`);
-          i++;
-        }
-        out.push(`<${tag} class="md-list">${items.join('')}</${tag}>`);
-        continue;
-      }
-
-      // Paragraph
-      const pLines = [];
-      while (
-        i < lines.length &&
-        lines[i].trim() !== '' &&
-        !/^```/.test(lines[i]) &&
-        !/^(#{1,6})\s+/.test(lines[i]) &&
-        !/^(?:---|\*\*\*|___)\s*$/.test(lines[i].trim()) &&
-        !/^\s*(?:[-*+]|\d+\.)\s+/.test(lines[i]) &&
-        !/^\s*>\s?/.test(lines[i])
-      ) {
-        pLines.push(lines[i].trim());
-        i++;
-      }
-      if (pLines.length) {
-        out.push(`<p class="md-p">${formatInlineMd(pLines.join(' '))}</p>`);
-      } else {
-        i++;
-      }
-    }
-    return out.join('\n');
-  }
+function truncate(str, max) {
+  if (!str) return '';
+  return str.length > max ? str.slice(0, max - 1) + '…' : str;
+}
 
   function computeLayout(nodes) {
     const byDepth = new Map();
@@ -232,27 +97,11 @@
     });
   }
 
-  function lineageSet(nodeId) {
+  function focusChain(nodeId) {
     if (!nodeId || !state.graph) return null;
-    const set = new Set([nodeId]);
-    const edges = state.graph.edges || [];
-    let changed = true;
-    while (changed) {
-      changed = false;
-      for (const e of edges) {
-        if (set.has(e.target) && !set.has(e.source)) { set.add(e.source); changed = true; }
-      }
-    }
-    const down = new Set([nodeId]);
-    changed = true;
-    while (changed) {
-      changed = false;
-      for (const e of edges) {
-        if (down.has(e.source) && !down.has(e.target)) { down.add(e.target); changed = true; }
-      }
-    }
-    for (const id of down) set.add(id);
-    return set;
+    const { upNodes, downNodes } = computeSelectionFocusChain(state.graph.edges || [], nodeId, false);
+    const set = new Set([nodeId, ...upNodes, ...downNodes]);
+    return { set, upNodes, downNodes };
   }
 
   function renderGraph() {
@@ -277,7 +126,8 @@
 
     const visible = filteredNodes();
     const visibleIds = new Set(visible.map((n) => n.id));
-    const lin = lineageSet(state.selectedId);
+    const fc = focusChain(state.selectedId);
+    const lin = fc ? fc.set : null;
 
     const viewport = el('g', {
       id: 'graph-viewport',
@@ -317,6 +167,8 @@
       if (!p) continue;
       const st = TYPE_STYLE[n.type] || TYPE_STYLE.spec;
       const isSel = n.id === state.selectedId;
+      const isUp = !!(fc && fc.upNodes.has(n.id));
+      const isDown = !!(fc && fc.downNodes.has(n.id));
       const dim = lin && !lin.has(n.id);
 
       const g = el('g', {
@@ -328,12 +180,17 @@
         ev.stopPropagation();
         selectNode(n.id);
       });
+      g.addEventListener('dblclick', (ev) => {
+        ev.stopPropagation();
+        selectNode(n.id);
+        openNodeReader(n);
+      });
 
       g.appendChild(el('rect', {
         width: p.w, height: p.h, rx: 12,
         fill: st.fill,
-        stroke: isSel ? '#38bdf8' : st.stroke,
-        'stroke-width': isSel ? 2.4 : 1.3,
+        stroke: isSel ? '#fbbf24' : (isUp ? '#38bdf8' : (isDown ? '#34d399' : st.stroke)),
+        'stroke-width': isSel ? 2.6 : (isUp || isDown ? 2.0 : 1.3),
       }));
       g.appendChild(el('rect', {
         x: 10, y: 10, width: 46, height: 17, rx: 5,
@@ -370,27 +227,15 @@
     renderInspector();
   }
 
-  function renderInspector() {
-    const empty = $('inspector-empty');
-    const body = $('inspector-body');
-    const node = state.graph?.nodes.find((n) => n.id === state.selectedId);
-    if (!node) {
-      empty.classList.remove('hidden');
-      body.classList.add('hidden');
-      return;
-    }
-    empty.classList.add('hidden');
-    body.classList.remove('hidden');
-
-    const byId = new Map(state.graph.nodes.map((n) => [n.id, n]));
-    const premises = (state.graph.edges || [])
+  function buildNodeSections(node) {
+    const byId = new Map((state.graph?.nodes || []).map((n) => [n.id, n]));
+    const premises = (state.graph?.edges || [])
       .filter((e) => e.target === node.id && e.kind === 'supports')
       .map((e) => byId.get(e.source)).filter(Boolean);
-    const dependents = (state.graph.edges || [])
+    const dependents = (state.graph?.edges || [])
       .filter((e) => e.source === node.id && e.kind === 'supports')
       .map((e) => byId.get(e.target)).filter(Boolean);
 
-    const st = TYPE_STYLE[node.type] || TYPE_STYLE.spec;
     const renderNodeList = (items, emptyText) => items.length === 0
       ? `<div class="ins-meta">${emptyText}</div>`
       : `<div class="ins-list">${items.map((it) => `
@@ -401,23 +246,6 @@
             </div>
             <div>${escapeHtml(truncate(it.title, 58))}</div>
           </div>`).join('')}</div>`;
-
-    const GITHUB_ICON_SVG = '<svg class="gh-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>';
-    const formatRepoMeta = (raw) => {
-      let s = String(raw || '').trim()
-        .replace(/^https?:\/\/github\.com\//i, '')
-        .replace(/^github\.com\//i, '')
-        .replace(/^git@github\.com:/i, '')
-        .replace(/\.git$/i, '')
-        .replace(/^\/+|\/+$/g, '');
-      const full = s.includes('/') ? s : `relux-works/${s}`;
-      const short = (s.includes('/') ? s.split('/').pop() : s).replace(/^axiloom-configurator-client$/, 'configurator-client');
-      return { full, short, url: `https://github.com/${full}` };
-    };
-    const renderRepoChip = (raw) => {
-      const m = formatRepoMeta(raw);
-      return `<a class="repo-chip mono" href="${escapeHtml(m.url)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(m.full)}">${GITHUB_ICON_SVG}<span class="repo-slug">${escapeHtml(m.short)}</span></a>`;
-    };
 
     const work = node.linked_work || [];
     const workHtml = work.length === 0
@@ -432,19 +260,76 @@
             <div class="ins-meta">${escapeHtml(w.type)} · ${escapeHtml(w.state)}${w.stale ? ' · STALE' : ''}</div>
           </div>`).join('')}</div>`;
 
+    return { premises, dependents, work, renderNodeList, workHtml };
+  }
+
+  function openNodeReader(node) {
+    if (!node) return;
+    const st = TYPE_STYLE[node.type] || TYPE_STYLE.spec;
+    const { premises, dependents, work, renderNodeList, workHtml } = buildNodeSections(node);
+    const badgesHtml = `
+      <span class="badge ${st.badge}">${escapeHtml(st.label)}</span>
+      <span class="badge badge-emerald">${escapeHtml(node.support_state || 'supported')}</span>
+      <span class="ins-meta">rev: ${escapeHtml(node.head_revision_id || '—')} · depth: ${node.depth}</span>`;
+    const mdText = node.body || node.summary || '';
+    const extraHtml = `
+      <div class="ins-section">
+        <div class="ins-label">Grounded On (${premises.length})</div>
+        ${renderNodeList(premises, 'Root assertion (no upstream premises).')}
+      </div>
+      <div class="ins-section">
+        <div class="ins-label">Supports (${dependents.length})</div>
+        ${renderNodeList(dependents, 'Leaf specification.')}
+      </div>
+      <div class="ins-section">
+        <div class="ins-label">Linked Delivery &amp; Release Work (${work.length})</div>
+        ${workHtml}
+      </div>`;
+    openReaderModal({
+      key: node.key,
+      title: node.title,
+      badgesHtml,
+      bodyMarkdown: mdText,
+      extraHtml,
+      onJump: (jumpId) => {
+        selectNode(jumpId);
+        const next = state.graph?.nodes.find((n) => n.id === jumpId);
+        if (next) openNodeReader(next);
+      },
+    });
+  }
+
+  function renderInspector() {
+    const empty = $('inspector-empty');
+    const body = $('inspector-body');
+    const node = state.graph?.nodes.find((n) => n.id === state.selectedId);
+    if (!node) {
+      empty.classList.remove('hidden');
+      body.classList.add('hidden');
+      return;
+    }
+    empty.classList.add('hidden');
+    body.classList.remove('hidden');
+
+    const st = TYPE_STYLE[node.type] || TYPE_STYLE.spec;
+    const { premises, dependents, work, renderNodeList, workHtml } = buildNodeSections(node);
+
     body.innerHTML = `
       <div class="ins-head">
         <span class="badge ${st.badge}">${escapeHtml(st.label)}</span>
         <span class="badge badge-emerald">${escapeHtml(node.support_state || 'supported')}</span>
         <span class="ins-key">${escapeHtml(node.key)}</span>
       </div>
-      <h3 class="ins-title">${escapeHtml(node.title)}</h3>
-      <p class="ins-summary">${escapeHtml(node.summary || 'No summary body recorded.')}</p>
+      <div class="ins-title-row">
+        <h3 class="ins-title ins-expand-trigger" title="Open in Reader Modal">${escapeHtml(node.title)}</h3>
+        <button type="button" class="btn-like ins-expand-btn" title="Expand in full Reader Modal">⤢ Expand</button>
+      </div>
+      <p class="ins-summary ins-expand-trigger" title="Open in Reader Modal">${escapeHtml(node.summary || 'No summary body recorded.')}</p>
       <div class="ins-meta">rev: ${escapeHtml(node.head_revision_id || '—')} · depth: ${node.depth} · ${(node.body || node.summary || '').length.toLocaleString()} chars</div>
       ${node.body && node.body.length > 260 ? `
       <details class="ins-full-spec">
         <summary class="ins-full-spec-summary mono">Read Full Node Specification (${node.body.split('\n').length} lines) ▾</summary>
-        <div class="compiled-node-md ins-full-spec-body">${renderMarkdown(node.body)}</div>
+        <div class="compiled-node-md ins-full-spec-body">${renderMarkdown(node.body, { emptyHtml: '<p class="ins-meta">No specification content recorded.</p>' })}</div>
       </details>` : ''}
       <div class="ins-section">
         <div class="ins-label">Grounded On (${premises.length})</div>
@@ -459,9 +344,15 @@
         ${workHtml}
       </div>`;
 
+    body.querySelectorAll('.ins-expand-btn, .ins-expand-trigger').forEach((btn) => {
+      btn.addEventListener('click', () => openNodeReader(node));
+    });
     body.querySelectorAll('[data-jump]').forEach((card) => {
       card.addEventListener('click', () => selectNode(card.getAttribute('data-jump')));
     });
+    if (isReaderModalOpen()) {
+      openNodeReader(node);
+    }
   }
 
   function fitView() {
@@ -658,14 +549,23 @@
                   <span class="ins-key">${escapeHtml(n.key)}</span>
                   <span class="badge badge-emerald">${escapeHtml(n.support_state || 'supported')}</span>
                 </div>
-                ${premHtml}
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                  ${premHtml}
+                  <button type="button" class="btn-like ins-expand-btn" data-reader-id="${escapeHtml(n.id)}" title="Open in Reader Modal">⤢ Reader</button>
+                </div>
               </div>
-              <h5 class="compiled-node-title">${escapeHtml(n.title)}</h5>
-              <div class="compiled-node-md">${renderMarkdown(n.body || n.summary || '')}</div>
+              <h5 class="compiled-node-title" data-reader-id="${escapeHtml(n.id)}" style="cursor:pointer">${escapeHtml(n.title)}</h5>
+              <div class="compiled-node-md">${renderMarkdown(n.body || n.summary || '', { emptyHtml: '<p class="ins-meta">No specification content recorded.</p>' })}</div>
             </article>`;
         }).join('')}
       </div>
     `).join('');
+    renderedEl.querySelectorAll('[data-reader-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = byId.get(btn.getAttribute('data-reader-id'));
+        if (target) openNodeReader(target);
+      });
+    });
   }
 
   function wireCompiledSpecUI() {
@@ -690,19 +590,6 @@
 
   const CONFIG_URL = './data/config-example.json';
   const cfgState = { data: null, tab: 'hooks', schemaIdx: 0, rawText: '' };
-
-  function highlightJSON(obj) {
-    const raw = JSON.stringify(obj, null, 2);
-    cfgState.rawText = raw;
-    return escapeHtml(raw).replace(
-      /("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)/g,
-      (m) => {
-        if (/^"/.test(m)) return /:$/.test(m) ? `<span class="jk">${m}</span>` : `<span class="js">${m}</span>`;
-        if (/true|false|null/.test(m)) return `<span class="jb">${m}</span>`;
-        return `<span class="jn">${m}</span>`;
-      }
-    );
-  }
 
   function renderConfig() {
     const codeEl = $('config-code-el');
@@ -735,6 +622,7 @@
       });
       payload = list[cfgState.schemaIdx] || {};
     }
+    cfgState.rawText = JSON.stringify(payload, null, 2);
     codeEl.innerHTML = highlightJSON(payload);
   }
 
@@ -786,11 +674,10 @@
     });
   }
 
-  document.addEventListener('DOMContentLoaded', () => {
-    wireInteractions();
-    wireConfigUI();
-    wireCompiledSpecUI();
-    loadGraph();
-    loadConfig();
-  });
-})();
+document.addEventListener('DOMContentLoaded', () => {
+  wireInteractions();
+  wireConfigUI();
+  wireCompiledSpecUI();
+  loadGraph();
+  loadConfig();
+});
