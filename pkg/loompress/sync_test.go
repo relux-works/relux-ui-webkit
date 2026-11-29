@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestSpecSyncBridgeEndToEndHMAC(t *testing.T) {
@@ -180,5 +181,32 @@ func TestSpecSyncBridgeEndToEndHMAC(t *testing.T) {
 		if bytes.Contains(ceRaw, []byte(forbidden)) {
 			t.Fatalf("sanitized config-example.json leaked secret/internal value %q: %s", forbidden, string(ceRaw))
 		}
+	}
+}
+
+func TestNormalizeRepoAndDedupBuckets(t *testing.T) {
+	cases := map[string]string{
+		"axiloom-landing":                                    "axiloom-landing",
+		"relux-works/axiloom-landing":                        "axiloom-landing",
+		"https://github.com/relux-works/axiloom-landing":     "axiloom-landing",
+		"https://github.com/relux-works/axiloom-landing.git": "axiloom-landing",
+		"git@github.com:relux-works/axiloom-backend.git":     "axiloom-backend",
+		"other-org/custom-repo":                              "other-org/custom-repo",
+		"  ":                                                 "",
+	}
+	for in, want := range cases {
+		if got := NormalizeRepo(in); got != want {
+			t.Errorf("NormalizeRepo(%q) = %q, want %q", in, got, want)
+		}
+	}
+	var snap graphSnapshot
+	snap.Nodes = []snapshotNode{
+		{ID: "t:1", EntityID: "e1", DimensionName: "taskboard", Key: "T-1", Props: map[string]any{"repo": "axiloom-landing"}},
+		{ID: "t:2", EntityID: "e2", DimensionName: "taskboard", Key: "T-2", Props: map[string]any{"repo": "relux-works/axiloom-landing"}},
+		{ID: "t:3", EntityID: "e3", DimensionName: "taskboard", Key: "T-3", Props: map[string]any{"repo": "https://github.com/relux-works/axiloom-landing.git"}},
+	}
+	sg := BuildSpecGraph(snap, time.Unix(0, 0).UTC(), nil)
+	if len(sg.Stats.Repos) != 1 || sg.Stats.Repos["axiloom-landing"] != 3 {
+		t.Fatalf("expected single deduped repo bucket axiloom-landing=3, got %+v", sg.Stats.Repos)
 	}
 }

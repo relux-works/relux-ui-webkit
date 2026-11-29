@@ -459,7 +459,8 @@ body {
   transition: border-color 0.14s ease;
 }
 .ins-item:hover { border-color: var(--border-strong); }
-.ins-item-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.ins-item-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+.ins-item-row .ins-key { flex-shrink: 0; }
 .ins-meta { font-family: var(--mono); font-size: 0.72rem; color: var(--text-dim); margin-top: 2px; }
 .ins-full-spec { margin-top: 10px; border: 1px solid var(--border); border-radius: 9px; background: rgba(7, 10, 19, 0.65); overflow: hidden; }
 .ins-full-spec-summary { padding: 7px 10px; font-size: 0.74rem; color: var(--cyan); cursor: pointer; user-select: none; list-style: none; }
@@ -469,9 +470,47 @@ body {
 .card-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
 .card-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
 .eco-card { display: flex; flex-direction: column; gap: 10px; }
-.eco-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.eco-repo { font-size: 0.74rem; color: var(--cyan); text-decoration: none; opacity: 0.9; }
-.eco-repo:hover { opacity: 1; text-decoration: underline; }
+.eco-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: nowrap; min-height: 26px; }
+.eco-head .badge { flex-shrink: 0; white-space: nowrap; }
+.eco-repo, .repo-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(15, 23, 42, 0.85);
+  font-size: 0.72rem;
+  line-height: 1;
+  color: var(--cyan);
+  text-decoration: none;
+  white-space: nowrap;
+  overflow: hidden;
+  flex-shrink: 1;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+.eco-repo:hover, .repo-chip:hover {
+  border-color: var(--cyan);
+  background: rgba(56, 189, 248, 0.14);
+  color: #e0f2fe;
+}
+.repo-chip {
+  height: 22px;
+  padding: 0 7px;
+  max-width: 175px;
+  border-color: rgba(52, 211, 153, 0.35);
+  color: var(--emerald);
+}
+.repo-chip:hover {
+  border-color: var(--emerald);
+  background: rgba(52, 211, 153, 0.14);
+  color: #d1fae5;
+}
+.repo-slug { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.gh-ico { width: 12px; height: 12px; flex-shrink: 0; fill: currentColor; }
 .eco-card h3 { margin: 4px 0 0; }
 .eco-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 8px; }
 .eco-pills span {

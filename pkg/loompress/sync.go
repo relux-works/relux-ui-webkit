@@ -176,6 +176,29 @@ func VerifySignature(secret string, body []byte, sig string) bool {
 	return hmac.Equal([]byte(Sign(secret, body)), []byte(sig))
 }
 
+// NormalizeRepo canonicalizes repository identifiers (full GitHub URLs, .git suffixes,
+// relux-works/<slug> vs bare <slug>) so repo stats and UI chips never split into duplicate buckets.
+func NormalizeRepo(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	lower := strings.ToLower(s)
+	for _, pref := range []string{"https://github.com/", "http://github.com/", "github.com/", "git@github.com:"} {
+		if strings.HasPrefix(lower, pref) {
+			s = s[len(pref):]
+			lower = strings.ToLower(s)
+			break
+		}
+	}
+	s = strings.Trim(s, "/")
+	s = strings.TrimSuffix(s, ".git")
+	if strings.HasPrefix(strings.ToLower(s), "relux-works/") {
+		s = s[len("relux-works/"):]
+	}
+	return strings.Trim(s, "/")
+}
+
 // BuildSpecGraph transforms a full Axiloom GraphSnapshot into the focused public
 // specification graph (knowledge axioms/specs/ADRs, support edges, and linked operational work).
 func BuildSpecGraph(snap graphSnapshot, now time.Time, trig *TriggerMetadata) SpecGraph {
@@ -189,7 +212,7 @@ func BuildSpecGraph(snap graphSnapshot, now time.Time, trig *TriggerMetadata) Sp
 		knByEntity[n.EntityID] = n
 	}
 
-	// Count operational work pinned to each knowledge entity + repo breakdown.
+	// Count operational work pinned to each knowledge entity + normalized repo breakdown.
 	linkedByEnt := map[string][]LinkedWork{}
 	repoCounts := map[string]int{}
 	seenWork := map[string]bool{}
@@ -197,7 +220,8 @@ func BuildSpecGraph(snap graphSnapshot, now time.Time, trig *TriggerMetadata) Sp
 		if n.DimensionName == "knowledge" {
 			continue
 		}
-		repo, _ := n.Props["repo"].(string)
+		rawRepo, _ := n.Props["repo"].(string)
+		repo := NormalizeRepo(rawRepo)
 		if repo != "" {
 			repoCounts[repo]++
 		}
