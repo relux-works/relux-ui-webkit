@@ -14,6 +14,9 @@ export {
   renderRepoChip,
   renderStatusBadge,
   renderDimDot,
+  isNodeNeedsReview,
+  renderNeedsReviewBadge,
+  renderReviewBanner,
   renderProjectionCard,
   projectionCard,
 } from './cards.js';

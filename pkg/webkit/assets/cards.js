@@ -65,6 +65,61 @@ export function renderDimDot(color) {
   return `<span class="dot" style="background:${esc(color || 'var(--accent)')}"></span>`;
 }
 
+export function isNodeNeedsReview(node) {
+  return Boolean(node && (node.needs_review || node.premise_stale || node.support_state === 'unsupported'));
+}
+
+export function renderNeedsReviewBadge(node, opts = {}) {
+  if (!isNodeNeedsReview(node)) return '';
+  const causes = Array.isArray(node.invalidated_by) ? node.invalidated_by : [];
+  let label = opts.compact ? '⚠ NEEDS REVIEW' : '⚠ NEEDS REVIEW';
+  if (!opts.compact) {
+    const rawBadge = typeof node.review_badge === 'string' ? node.review_badge.trim() : '';
+    if (rawBadge) {
+      label = '⚠ ' + rawBadge.replace(/^\[|\]$/g, '');
+    } else if (causes.length > 0 && causes[0].root_key) {
+      label = causes.length > 1
+        ? `⚠ NEEDS REVIEW: ${causes[0].root_key} +${causes.length - 1}`
+        : `⚠ NEEDS REVIEW: ${causes[0].root_key}`;
+    }
+  }
+  const titleParts = causes.map(c => {
+    const revDelta = c.expected_rev_id && c.current_rev_id && c.expected_rev_id !== c.current_rev_id
+      ? ` (${c.expected_rev_id} -> ${c.current_rev_id})`
+      : '';
+    return `${c.root_key || c.root_entity_id || 'upstream'}: ${c.reason || 'invalidated'}${revDelta}`;
+  });
+  const title = titleParts.length ? titleParts.join(' · ') : 'Upstream epistemic premise invalidated; needs review';
+  return `<span class="badge needs-review" title="${esc(title)}">${esc(label)}</span>`;
+}
+
+export function renderReviewBanner(node) {
+  if (!isNodeNeedsReview(node)) return '';
+  const causes = Array.isArray(node.invalidated_by) ? node.invalidated_by : [];
+  const rowsHtml = causes.length
+    ? causes.map(c => {
+      const rootLabel = c.root_key || c.root_entity_id || 'upstream';
+      const jumpId = c.root_dim_id && c.root_entity_id ? `${c.root_dim_id}:${c.root_entity_id}` : '';
+      const rootHtml = jumpId
+        ? `<button type="button" class="needs-review-link" data-jump="${esc(jumpId)}" title="Jump to upstream cause ${esc(rootLabel)}">${esc(rootLabel)}</button>`
+        : `<strong>${esc(rootLabel)}</strong>`;
+      const revHtml = c.expected_rev_id && c.current_rev_id && c.expected_rev_id !== c.current_rev_id
+        ? ` <code class="needs-review-rev">${esc(c.expected_rev_id.slice(0, 12))} → ${esc(c.current_rev_id.slice(0, 12))}</code>`
+        : '';
+      const pathHtml = Array.isArray(c.path) && c.path.length > 1
+        ? `<div class="needs-review-path">${esc(c.path.join(' → '))}</div>`
+        : '';
+      return `<div class="needs-review-cause">• ${rootHtml} <span class="needs-review-reason">${esc(c.reason || 'invalidated')}</span>${revHtml}${pathHtml}</div>`;
+    }).join('')
+    : '<div class="needs-review-cause">Upstream epistemic premise changed or became unsupported; review and re-ground or reanchor.</div>';
+  return (
+    `<div class="needs-review-banner" role="alert">` +
+    `<div class="needs-review-head">⚠ NEEDS REVIEW — Invalidated Upstream Premise</div>` +
+    `${rowsHtml}` +
+    `</div>`
+  );
+}
+
 export function renderProjectionCard(node, opts = {}) {
   if (!node) return '';
   const {
@@ -79,8 +134,9 @@ export function renderProjectionCard(node, opts = {}) {
   const repoRaw = showRepoChip && node.props && node.props.repo ? node.props.repo : '';
   const repoHtml = repoRaw ? renderRepoChip(repoRaw) : '';
   const stateBadge = renderStatusBadge(node.state, node.is_terminal ? 'done' : '');
+  const needsRevCls = isNodeNeedsReview(node) ? ' needs-review-card' : '';
   return (
-    `<div class="${esc(className)}${selected ? ' selected' : ''}" data-nid="${esc(node.id)}" role="button" tabindex="0">` +
+    `<div class="${esc(className)}${needsRevCls}${selected ? ' selected' : ''}" data-nid="${esc(node.id)}" role="button" tabindex="0">` +
     `<div class="projection-meta">` +
     `<span class="card-dimension">${renderDimDot(dimColor)}${esc(dimLabel)}</span>` +
     `${renderStatusBadge(typeLabel)}` +

@@ -10,6 +10,9 @@ import {
   parseRepoMeta,
   renderRepoChip,
   renderStatusBadge,
+  isNodeNeedsReview,
+  renderNeedsReviewBadge,
+  renderReviewBanner,
   renderProjectionCard,
   FOCUS_TOKENS,
   computeSelectionFocusChain,
@@ -95,6 +98,40 @@ test('cards: normalizeRepoSlug, renderRepoChip, renderStatusBadge, renderProject
   assert.ok(card.includes('data-nid="d:e1"'));
   assert.ok(card.includes('Extract &lt;WebKit&gt;'));
   assert.ok(card.includes('relux-ui-webkit'));
+
+  const invNode = {
+    id: 'dim_k:ent_b',
+    key: 'SPEC-002',
+    title: 'Downstream Spec',
+    type: 'spec',
+    state: 'accepted',
+    needs_review: true,
+    review_badge: '[NEEDS REVIEW: SPEC-001]',
+    invalidated_by: [
+      {
+        root_key: 'SPEC-001<xss>',
+        root_entity_id: 'ent_a',
+        root_dim_id: 'dim_k',
+        expected_rev_id: 'rev_old12345678',
+        current_rev_id: 'rev_new87654321',
+        reason: 'premise_superseded',
+        path: ['SPEC-001<xss>', 'SPEC-002'],
+      },
+    ],
+  };
+  assert.equal(isNodeNeedsReview(invNode), true);
+  assert.equal(isNodeNeedsReview({ id: 'ok', needs_review: false }), false);
+  const nrBadge = renderNeedsReviewBadge(invNode);
+  assert.ok(nrBadge.includes('class="badge needs-review"'));
+  assert.ok(nrBadge.includes('NEEDS REVIEW: SPEC-001'));
+  assert.ok(!nrBadge.includes('<xss>'));
+  const banner = renderReviewBanner(invNode);
+  assert.ok(banner.includes('class="needs-review-banner"'));
+  assert.ok(banner.includes('data-jump="dim_k:ent_a"'));
+  assert.ok(banner.includes('SPEC-001&lt;xss&gt;'));
+  assert.ok(!banner.includes('<xss>'));
+  const nrCard = renderProjectionCard(invNode, { className: 'board-card' });
+  assert.ok(nrCard.includes('needs-review-card'));
 });
 
 test('focus: computeSelectionFocusChain and applyDOMSelectionFocus', () => {
